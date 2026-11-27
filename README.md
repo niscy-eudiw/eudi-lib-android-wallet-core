@@ -2923,6 +2923,15 @@ The `reason` of `CannotEvaluate` is one of:
 - A relying party listed by distinguished name is matched by the organization identifier, or for a
   natural person the serial number, of its access certificate; the other attributes of the name are
   not compared.
+- A policy that lists certificate subjects is compared with the subject of the certificate that
+  signed the registration certificate and with the subject of its issuer, the names that the trust
+  validation always covers. Certificates further up the chain, such as a root that is not the direct
+  issuer of the signer, are not compared.
+- Pass the claims of the document from the presentment selection. An empty list means that the
+  request selects none of its selectively disclosable claims, such as a DCQL credential query without
+  `claims`; only the policy of the document is then evaluated. A claim policy for a claim that the
+  issuer did not make selectively disclosable is not evaluated, since such a claim does not appear in
+  the selection.
 
 #### Rejecting a Presentation
 To reject a remote presentation request and notify the Verifier that the user has declined, call the `wallet.rejectRemotePresentation()` method

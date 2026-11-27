@@ -34,7 +34,6 @@ import org.multipaz.crypto.javaX509Certificates
 import org.multipaz.request.JsonRequestedClaim
 import org.multipaz.request.MdocRequestedClaim
 import org.multipaz.request.RequestedClaim
-import java.security.cert.X509Certificate
 
 /**
  * The result of evaluating the embedded disclosure policy of a document for a presentation
@@ -115,20 +114,22 @@ data class DisclosurePolicyEvaluation(
  * Evaluates the embedded disclosure policy of this document for a presentation request.
  *
  * @param request the processed presentation request
- * @param claims the claims of this document about to be presented, as in the presentment selection
+ * @param claims the claims of this document about to be presented, as in the presentment selection;
+ * empty when the request selects no claims of the document, such as a DCQL credential query without
+ * claims
  * @return the results to show to the user before the user approves the presentation
  */
 fun Document.evaluateDisclosurePolicy(
     request: ProcessedRequest.Success,
-    claims: Collection<RequestedClaim> = emptyList(),
+    claims: Collection<RequestedClaim>,
 ): DisclosurePolicyEvaluation =
     evaluateDisclosurePolicy(
         policyJson = issuerMetadata?.embeddedDisclosurePolicy,
         relyingPartyIdentifier = request.trustedRelyingPartyIdentifier(),
         verifiedRegistration = request.wrpRegistration as? RegistrationCertificateResult.Verified,
+        relyingPartyAuthenticated = request.trustMetadata != null,
         claims = claims,
         vct = (format as? SdJwtVcFormat)?.vct,
-        relyingPartyAuthenticated = request.trustMetadata != null,
     )
 
 /**
@@ -138,19 +139,19 @@ fun Document.evaluateDisclosurePolicy(
  * @param relyingPartyIdentifier the identifier in the trusted access certificate of the relying party
  * @param verifiedRegistration the verified registration certificate of the relying party, or `null`
  * when there is none
- * @param claims the claims about to be presented
- * @param vct the vct of the document, for an SD-JWT VC
  * @param relyingPartyAuthenticated whether the access certificate of the relying party is trusted;
  * the registration certificate is used only when it is, since it is bound to the access certificate
  * by its identifier only
+ * @param claims the claims about to be presented
+ * @param vct the vct of the document, for an SD-JWT VC
  */
 internal fun evaluateDisclosurePolicy(
     policyJson: JsonElement?,
     relyingPartyIdentifier: SubjectIdentifier?,
     verifiedRegistration: RegistrationCertificateResult.Verified?,
-    claims: Collection<RequestedClaim> = emptyList(),
+    relyingPartyAuthenticated: Boolean,
+    claims: Collection<RequestedClaim>,
     vct: String? = null,
-    relyingPartyAuthenticated: Boolean = true,
 ): DisclosurePolicyEvaluation {
     if (policyJson == null) return DisclosurePolicyEvaluation(NoPolicy, claims.associateWith { NoPolicy })
     val policy = (policyJson as? JsonObject)?.let { EmbeddedDisclosurePolicy.fromJson(it) }
@@ -245,12 +246,10 @@ private val DisclosurePolicyResult.severity: Int
     }
 
 /**
- * The policy is met when one of its subjects is the subject of a certificate in the chain that
- * signed the verified registration certificate, the root included. Only the part of the chain in
- * which each certificate is signed by the next one counts: certificates after it were not part of
- * the validated path. The root is not always part of the chain that the relying party presents, so
- * its subject is taken as the issuer of the last certificate of that part, which the trust
- * validation of the chain has linked to it.
+ * The policy is met when one of its subjects is the subject of the certificate that signed the
+ * verified registration certificate, or the subject of the issuer of that certificate. The trust
+ * validation of the chain always covers that certificate, and so both names. The other certificates
+ * of the chain are not compared, since it is not known here how far the validation went.
  */
 private fun evaluateAuthorizedCertificateSubjects(
     policy: EmbeddedDisclosurePolicy,
@@ -258,32 +257,19 @@ private fun evaluateAuthorizedCertificateSubjects(
     relyingParty: RelyingParty,
 ): DisclosurePolicyResult {
     val registration = relyingParty.registration ?: return policy.cannotEvaluate(relyingParty.noRegistrationReason)
-    val signedChain = registration.signerChain.signedPrefix()
-    val chainNames = runCatching {
-        signedChain.map { X500Name.getInstance(it.subjectX500Principal.encoded) } +
-            X500Name.getInstance(signedChain.last().issuerX500Principal.encoded)
-    }.getOrNull() ?: return policy.cannotEvaluate(Reason.REGISTRATION_CERTIFICATE_NOT_VERIFIED)
+    val signerNames = registration.signerChain.firstOrNull()?.let { signer ->
+        runCatching {
+            listOf(
+                X500Name.getInstance(signer.subjectX500Principal.encoded),
+                X500Name.getInstance(signer.issuerX500Principal.encoded),
+            )
+        }.getOrNull()
+    } ?: return policy.cannotEvaluate(Reason.REGISTRATION_CERTIFICATE_NOT_VERIFIED)
     val matched = type.subjectDns.any { subjectDn ->
         val authorized = policyDistinguishedName(subjectDn) ?: return@any false
-        chainNames.any { authorized == it }
+        signerNames.any { authorized == it }
     }
     return if (matched) Satisfied else policy.notSatisfied()
-}
-
-/**
- * The beginning of this chain in which each certificate is signed by the next one, and names it as
- * its issuer.
- */
-private fun List<X509Certificate>.signedPrefix(): List<X509Certificate> {
-    val signed = take(1).toMutableList()
-    for (next in drop(1)) {
-        val previous = signed.last()
-        val signedByNext = previous.issuerX500Principal == next.subjectX500Principal &&
-            runCatching { previous.verify(next.publicKey) }.isSuccess
-        if (!signedByNext) break
-        signed += next
-    }
-    return signed
 }
 
 /**

@@ -72,6 +72,8 @@ import org.multipaz.trustmanagement.TrustMetadata
 import java.math.BigInteger
 import java.security.KeyPair
 import java.security.KeyPairGenerator
+import java.security.PrivateKey
+import java.security.PublicKey
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.security.spec.ECGenParameterSpec
@@ -82,7 +84,7 @@ class EmbeddedDisclosurePolicyTest {
 
     @Test
     fun `a document without a policy has no restriction`() {
-        assertEquals(NoPolicy, evaluateDisclosurePolicy(null, RELYING_PARTY, null).documentResult)
+        assertEquals(NoPolicy, evaluateDocument(null, RELYING_PARTY, null))
     }
 
     @Test
@@ -92,7 +94,7 @@ class EmbeddedDisclosurePolicyTest {
 
     @Test
     fun `a policy that is not a JSON object is malformed`() {
-        val result = evaluateDisclosurePolicy(JsonPrimitive(POLICY_URI), RELYING_PARTY, null).documentResult
+        val result = evaluateDocument(JsonPrimitive(POLICY_URI), RELYING_PARTY, null)
 
         assertEquals(CannotEvaluate(Reason.MALFORMED_POLICY), result)
     }
@@ -141,11 +143,6 @@ class EmbeddedDisclosurePolicyTest {
     }
 
     @Test
-    fun `the root of the registration signer chain satisfies the policy also when the chain does not include it`() {
-        assertEquals(Satisfied, evaluateWithSignerChain(authorizedCertificateSubjects(ROOT_CA)))
-    }
-
-    @Test
     fun `certificate subjects are compared regardless of case, spacing and reversed attribute order`() {
         val result = evaluateWithSignerChain(authorizedCertificateSubjects("c=nl,  o=ministerie bzk, cn=registrar ca"))
 
@@ -161,18 +158,18 @@ class EmbeddedDisclosurePolicyTest {
 
     @Test
     fun `certificate subjects cannot be checked without a verified registration certificate`() {
-        val result = evaluateDisclosurePolicy(policyJson(authorizedCertificateSubjects(ROOT_CA)), RELYING_PARTY, null).documentResult
+        val result = evaluateDocument(policyJson(authorizedCertificateSubjects(ROOT_CA)), RELYING_PARTY, null)
 
         assertEquals(Reason.REGISTRATION_CERTIFICATE_NOT_VERIFIED, (result as CannotEvaluate).reason)
     }
 
     @Test
     fun `certificate subjects cannot be checked without the registration signer chain`() {
-        val result = evaluateDisclosurePolicy(
+        val result = evaluateDocument(
             policyJson(authorizedCertificateSubjects(ROOT_CA)),
             RELYING_PARTY,
             RegistrationCertificateResult.Verified(registration("LEIXG-1")),
-        ).documentResult
+        )
 
         assertEquals(Reason.REGISTRATION_CERTIFICATE_NOT_VERIFIED, (result as CannotEvaluate).reason)
     }
@@ -188,7 +185,7 @@ class EmbeddedDisclosurePolicyTest {
 
     @Test
     fun `the registration signer chain in the request is used`() {
-        val document = documentWithPolicy(authorizedCertificateSubjects(ROOT_CA))
+        val document = documentWithPolicy(authorizedCertificateSubjects(INTERMEDIATE_CA))
 
         val result = document.evaluateDisclosurePolicy(
             request(
@@ -197,7 +194,8 @@ class EmbeddedDisclosurePolicyTest {
                     registration("LEIXG-1"),
                     signerChain = registrationSignerChain,
                 ),
-            )
+            ),
+            claims = emptyList(),
         ).documentResult
 
         assertEquals(Satisfied, result)
@@ -279,13 +277,41 @@ class EmbeddedDisclosurePolicyTest {
         // A self-signed certificate named like the authorized CA, appended after the genuine chain.
         val impostorKey = ecKeyPair()
         val impostor = issuedCertificate(HEALTH_REGISTRAR_CA, impostorKey, HEALTH_REGISTRAR_CA, impostorKey)
-        val result = evaluateDisclosurePolicy(
+        val result = evaluateDocument(
             policyJson(authorizedCertificateSubjects(HEALTH_REGISTRAR_CA)),
             RELYING_PARTY,
             RegistrationCertificateResult.Verified(registration("LEIXG-1"), signerChain = registrationSignerChain + impostor),
-        ).documentResult
+        )
 
         assertEquals(NotSatisfied::class, result::class)
+    }
+
+    @Test
+    fun `a certificate that carries the key of a certificate of the chain but another issuer is not used`() {
+        // A certificate with the subject and the genuine public key of the intermediate CA, but the
+        // issuer of the authorized CA, signed with another key.
+        val (signer, intermediate) = registrationSignerChain
+        val forged = issuedCertificate(INTERMEDIATE_CA, intermediate.publicKey, HEALTH_REGISTRAR_CA, ecKeyPair().private)
+
+        listOf(listOf(signer, forged), listOf(signer, intermediate, forged)).forEach { chain ->
+            val result = evaluateDocument(
+                policyJson(authorizedCertificateSubjects(HEALTH_REGISTRAR_CA)),
+                RELYING_PARTY,
+                RegistrationCertificateResult.Verified(registration("LEIXG-1"), signerChain = chain),
+            )
+
+            assertEquals(NotSatisfied::class, result::class)
+        }
+    }
+
+    @Test
+    fun `the subject of the signer of the registration certificate satisfies the policy`() {
+        assertEquals(Satisfied, evaluateWithSignerChain(authorizedCertificateSubjects(REGISTRAR_SIGNER)))
+    }
+
+    @Test
+    fun `a certificate subject beyond the issuer of the signer is not compared`() {
+        assertEquals(NotSatisfied::class, evaluateWithSignerChain(authorizedCertificateSubjects(ROOT_CA))::class)
     }
 
     @Test
@@ -298,6 +324,7 @@ class EmbeddedDisclosurePolicyTest {
                 relyingPartyIdentifier = null,
                 verifiedRegistration = registration,
                 relyingPartyAuthenticated = false,
+                claims = emptyList(),
             ).documentResult
 
             assertEquals(Reason.RELYING_PARTY_NOT_IDENTIFIED, (result as CannotEvaluate).reason)
@@ -313,7 +340,8 @@ class EmbeddedDisclosurePolicyTest {
                 listOf(certificate(BCStyle.ORGANIZATION_IDENTIFIER, "LEIXG-1")),
                 trusted = false,
                 registration = RegistrationCertificateResult.Verified(registration("LEIXG-1")),
-            )
+            ),
+            claims = emptyList(),
         ).documentResult
 
         assertEquals(Reason.RELYING_PARTY_NOT_IDENTIFIED, (result as CannotEvaluate).reason)
@@ -321,24 +349,41 @@ class EmbeddedDisclosurePolicyTest {
 
     @Test
     fun `the type of the identifier is compared`() {
-        val result = evaluateDisclosurePolicy(
+        val result = evaluateDocument(
             policyJson(authorizedRelyingParties("ORGID=VATGR-1, O=Shop SA, C=GR")),
             SubjectIdentifier(BCStyle.SERIALNUMBER, "VATGR-1"),
             null,
-        ).documentResult
+        )
 
         assertEquals(NotSatisfied::class, result::class)
     }
 
     @Test
     fun `an access certificate subject does not match when an intermediary presents the request`() {
-        val result = evaluateDisclosurePolicy(
+        val result = evaluateDocument(
             policyJson(authorizedRelyingParties("ORGID=LEIXG-9, O=Example Platform SA, C=GR")),
             SubjectIdentifier(BCStyle.ORGANIZATION_IDENTIFIER, "LEIXG-9"),
             RegistrationCertificateResult.Verified(registration("LEIXG-1").copy(intermediary = Intermediary(identifier = "LEIXG-9"))),
-        ).documentResult
+        )
 
         assertEquals(NotSatisfied::class, result::class)
+    }
+
+    @Test
+    fun `a distinguished name that does not parse makes the policy malformed`() {
+        val result = evaluate(
+            authorizedRelyingParties("CN=Example Platform,O=Example Platform,orgIdentifier=LEIXG-PLATFORM,C=DE"),
+            registration = registration("LEIXG-1"),
+        )
+
+        assertEquals(CannotEvaluate(Reason.MALFORMED_POLICY), result)
+    }
+
+    @Test
+    fun `GN is not an attribute name of a policy`() {
+        val result = evaluate(authorizedRelyingParties("CN=Jo Doe, GN=Jo, SN=TINGR-123, C=GR"))
+
+        assertEquals(CannotEvaluate(Reason.MALFORMED_POLICY), result)
     }
 
     @Test
@@ -441,7 +486,7 @@ class EmbeddedDisclosurePolicyTest {
 
     @Test
     fun `every claim of a document without a policy has no restriction`() {
-        val evaluation = evaluateDisclosurePolicy(null, RELYING_PARTY, null, listOf(FAMILY_NAME))
+        val evaluation = evaluateDisclosurePolicy(null, RELYING_PARTY, null, relyingPartyAuthenticated = true, claims = listOf(FAMILY_NAME))
 
         assertEquals(mapOf<RequestedClaim, DisclosurePolicyResult>(FAMILY_NAME to NoPolicy), evaluation.claimResults)
     }
@@ -574,7 +619,8 @@ class EmbeddedDisclosurePolicyTest {
                     reason = RegistrationFailureReason.EXPIRED,
                     registration = registration("LEIXG-1"),
                 ),
-            )
+            ),
+            claims = emptyList(),
         ).documentResult
 
         assertEquals(Reason.REGISTRATION_CERTIFICATE_NOT_VERIFIED, (result as CannotEvaluate).reason)
@@ -598,7 +644,7 @@ class EmbeddedDisclosurePolicyTest {
     fun `a subject with two serial numbers matches no relying party`() {
         // OpenSSL prints the surname as SN, which a policy reads as the serial number.
         val result = evaluate(
-            authorizedRelyingParties("CN=Jo Doe, SN=Doe, GN=Jo, serialNumber=TINGR-123, C=GR"),
+            authorizedRelyingParties("CN=Jo Doe, SN=Doe, givenName=Jo, serialNumber=TINGR-123, C=GR"),
             identifier = "TINGR-123",
         )
 
@@ -608,11 +654,12 @@ class EmbeddedDisclosurePolicyTest {
     @Test
     fun `SN in a policy is the serial number of a natural person`() {
         val document = documentWithPolicy(
-            authorizedRelyingParties("CN=Jo Doe, GN=Jo, surname=Doe, SN=TINGR-123, C=GR")
+            authorizedRelyingParties("CN=Jo Doe, givenName=Jo, surname=Doe, SN=TINGR-123, C=GR")
         )
 
         val result = document.evaluateDisclosurePolicy(
-            request(listOf(certificate(BCStyle.SERIALNUMBER, "TINGR-123")))
+            request(listOf(certificate(BCStyle.SERIALNUMBER, "TINGR-123"))),
+            claims = emptyList(),
         ).documentResult
 
         assertEquals(Satisfied, result)
@@ -623,7 +670,8 @@ class EmbeddedDisclosurePolicyTest {
         val document = documentWithPolicy(authorizedRelyingParties("ORGID=LEIXG-1"))
 
         val result = document.evaluateDisclosurePolicy(
-            request(listOf(certificate(BCStyle.ORGANIZATION_IDENTIFIER, "LEIXG-1")), trusted = false)
+            request(listOf(certificate(BCStyle.ORGANIZATION_IDENTIFIER, "LEIXG-1")), trusted = false),
+            claims = emptyList(),
         ).documentResult
 
         assertEquals(Reason.RELYING_PARTY_NOT_IDENTIFIED, (result as CannotEvaluate).reason)
@@ -639,7 +687,8 @@ class EmbeddedDisclosurePolicyTest {
                     certificate(BCStyle.ORGANIZATION_IDENTIFIER, "LEIXG-1"),
                     certificate(BCStyle.ORGANIZATION_IDENTIFIER, "LEIXG-2"),
                 )
-            )
+            ),
+            claims = emptyList(),
         ).documentResult
 
         assertEquals(Reason.RELYING_PARTY_NOT_IDENTIFIED, (result as CannotEvaluate).reason)
@@ -653,7 +702,8 @@ class EmbeddedDisclosurePolicyTest {
             request(
                 listOf(certificate(BCStyle.ORGANIZATION_IDENTIFIER, "LEIXG-1")),
                 registration = RegistrationCertificateResult.Verified(registration("LEIXG-1")),
-            )
+            ),
+            claims = emptyList(),
         ).documentResult
 
         assertEquals(Satisfied, result)
@@ -686,15 +736,30 @@ private fun evaluate(
     identifier: String? = "LEIXG-1",
     registration: RegistrationCertificate? = null,
 ): DisclosurePolicyResult =
-    evaluateDisclosurePolicy(
+    evaluateDocument(
         policyJson(policy),
         identifier?.let { SubjectIdentifier(BCStyle.ORGANIZATION_IDENTIFIER, it) },
         registration?.let { RegistrationCertificateResult.Verified(it) },
+    )
+
+/** Evaluates a policy for an authenticated relying party, without claims. */
+private fun evaluateDocument(
+    policyJson: JsonElement?,
+    relyingPartyIdentifier: SubjectIdentifier?,
+    verifiedRegistration: RegistrationCertificateResult.Verified?,
+): DisclosurePolicyResult =
+    evaluateDisclosurePolicy(
+        policyJson,
+        relyingPartyIdentifier,
+        verifiedRegistration,
+        relyingPartyAuthenticated = true,
+        claims = emptyList(),
     ).documentResult
 
 private const val ROOT_CA = "CN=Registrar Root CA, O=Ministerie BZK, C=NL"
 private const val HEALTH_REGISTRAR_CA = "CN=Health Registrar CA, O=Ministry of Health, C=NL"
 private const val INTERMEDIATE_CA = "CN=Registrar CA, O=Ministerie BZK, C=NL"
+private const val REGISTRAR_SIGNER = "CN=Registrar Signer, O=Ministerie BZK, C=NL"
 
 private fun authorizedCertificateSubjects(vararg subjectDns: String): String =
     """
@@ -713,17 +778,17 @@ private val registrationSignerChain: List<X509Certificate> by lazy {
     val intermediate = ecKeyPair()
     val signer = ecKeyPair()
     listOf(
-        issuedCertificate("CN=Registrar Signer, O=Ministerie BZK, C=NL", signer, INTERMEDIATE_CA, intermediate),
+        issuedCertificate(REGISTRAR_SIGNER, signer, INTERMEDIATE_CA, intermediate),
         issuedCertificate(INTERMEDIATE_CA, intermediate, ROOT_CA, root),
     )
 }
 
 private fun evaluateWithSignerChain(policy: String): DisclosurePolicyResult =
-    evaluateDisclosurePolicy(
+    evaluateDocument(
         policyJson(policy),
         RELYING_PARTY,
         RegistrationCertificateResult.Verified(registration("LEIXG-1"), signerChain = registrationSignerChain),
-    ).documentResult
+    )
 
 private fun ecKeyPair(): KeyPair =
     KeyPairGenerator.getInstance("EC").apply { initialize(ECGenParameterSpec("secp256r1")) }.generateKeyPair()
@@ -733,6 +798,13 @@ private fun issuedCertificate(
     subjectKeyPair: KeyPair,
     issuer: String,
     issuerKeyPair: KeyPair,
+): X509Certificate = issuedCertificate(subject, subjectKeyPair.public, issuer, issuerKeyPair.private)
+
+private fun issuedCertificate(
+    subject: String,
+    subjectKey: PublicKey,
+    issuer: String,
+    signingKey: PrivateKey,
 ): X509Certificate {
     val now = Instant.now()
     val builder = JcaX509v3CertificateBuilder(
@@ -741,9 +813,9 @@ private fun issuedCertificate(
         Date.from(now.minusSeconds(3600)),
         Date.from(now.plusSeconds(86400)),
         X500Name(subject),
-        subjectKeyPair.public,
+        subjectKey,
     )
-    val signer = JcaContentSignerBuilder("SHA256withECDSA").build(issuerKeyPair.private)
+    val signer = JcaContentSignerBuilder("SHA256withECDSA").build(signingKey)
     return JcaX509CertificateConverter().getCertificate(builder.build(signer))
 }
 
@@ -788,8 +860,9 @@ private fun evaluateClaims(policy: String, vararg claims: RequestedClaim, vct: S
         policyJson(policy),
         RELYING_PARTY,
         RegistrationCertificateResult.Verified(registration("LEIXG-1")),
-        claims.toList(),
-        vct,
+        relyingPartyAuthenticated = true,
+        claims = claims.toList(),
+        vct = vct,
     )
 
 /** An offer from an issuer without display properties, as [Offer.OfferedDocument] needs one. */

@@ -224,13 +224,13 @@ private fun JsonElement.toPolicyType(): EmbeddedDisclosurePolicy.PolicyType? {
 
 /**
  * Reads an entry of `authorized_rp_ids`: an RFC 4514 subject distinguished name, or a wallet-relying
- * party identifier and a service identifier separated by a comma. An entry that is not a
- * distinguished name is read as an identifier and a service identifier, since a service identifier
- * may contain `=`.
+ * party identifier and a service identifier separated by a comma. An entry whose text before the
+ * first comma contains `=` is a distinguished name, and one that does not parse is not valid. Any
+ * other entry is an identifier and a service identifier, since a service identifier may contain `=`.
  */
 private fun String.toAuthorizedRelyingParty(): AuthorizedRelyingParty? {
-    if ('=' in this && policyDistinguishedName(this) != null) {
-        return AuthorizedRelyingParty.AccessCertificateSubject(subjectDn = this)
+    if ('=' in substringBefore(',')) {
+        return policyDistinguishedName(this)?.let { AuthorizedRelyingParty.AccessCertificateSubject(subjectDn = this) }
     }
     val wrpIdentifier = substringBefore(',').trim()
     val serviceIdentifier = substringAfter(',', missingDelimiterValue = "").trim()
@@ -256,15 +256,14 @@ private fun JsonElement.nonEmptyStrings(): List<String>? =
 
 /**
  * The RFC 4514 attribute names used in embedded disclosure policies: `ORGID` is the
- * organizationIdentifier and `SN` is the serialNumber (ETSI TS 119 472-3, clause 4.2.5.2), and
- * `GN` is the givenName. The surname is written as `surname`.
+ * organizationIdentifier and `SN` is the serialNumber (ETSI TS 119 472-3, clause 4.2.5.2). The
+ * surname is written as `surname`.
  */
 private object PolicyNameStyle : BCStyle() {
     override fun attrNameToOID(attrName: String): ASN1ObjectIdentifier =
         when (attrName.uppercase()) {
             "ORGID" -> BCStyle.ORGANIZATION_IDENTIFIER
             "SN" -> BCStyle.SERIALNUMBER
-            "GN" -> BCStyle.GIVENNAME
             else -> super.attrNameToOID(attrName)
         }
 }
