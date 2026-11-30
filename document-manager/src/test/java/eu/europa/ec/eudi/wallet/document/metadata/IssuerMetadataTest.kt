@@ -26,7 +26,7 @@ class IssuerMetadataTest {
     @Test
     fun `the embedded disclosure policy is kept when the metadata is stored and read`() {
         val policy = Json.parseToJsonElement(
-            """{"id":"https://issuer.example.com/edp/v1","type":"no_policy"}"""
+            """{"policy_uri":"https://issuer.example.com/edp/v1","policy":"none"}"""
         ).jsonObject
         val metadata = IssuerMetadata(
             documentConfigurationIdentifier = "eu.europa.ec.eudi.pid_mdoc",

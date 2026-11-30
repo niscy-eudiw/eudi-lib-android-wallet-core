@@ -83,8 +83,9 @@ next, and then over-providing; on the presentation path, over-asking.
 
 Both paths produce a `RegistrationCertificateResult`:
 
-- **`Verified(registration, overAskedClaims, overProvidedAttestations)`** — the certificate was
-  authenticated and validated.
+- **`Verified(registration, overAskedClaims, overProvidedAttestations, signerChain)`** — the
+  certificate was authenticated and validated. On the presentation path, `signerChain` holds the
+  trusted certificate chain that signed it, signer first.
 - **`Failed(reason, registration?)`** — validation did not pass; `reason` is a
   `RegistrationFailureReason`. `registration` carries the parsed content when it was read before the
   failing check (for example an expired or revoked certificate), so the user can still be shown who

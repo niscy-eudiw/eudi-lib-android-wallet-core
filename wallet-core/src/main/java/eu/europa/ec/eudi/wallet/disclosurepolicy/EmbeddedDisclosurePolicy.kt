@@ -23,7 +23,6 @@ import org.bouncycastle.asn1.ASN1ObjectIdentifier
 import org.bouncycastle.asn1.x500.X500Name
 import org.bouncycastle.asn1.x500.style.BCStyle
 import org.bouncycastle.asn1.x500.style.IETFUtils
-import java.net.URI
 
 /**
  * An embedded disclosure policy: the conditions that the attestation provider sets for the
@@ -34,15 +33,12 @@ import java.net.URI
  *
  * @property policyUri the URI that identifies the policy (`policy_uri`)
  * @property type the type of the policy, which applies to all attributes of the document (`policy`)
- * @property laymanUri the address of a page that explains the policy to the user (`layman_uri`,
- * ISS-MDATA-EBD-4.2.5.2-13); only an absolute `https` URI is kept
  * @property claimPolicies the policies of single claims, which replace [type] for those claims
  * (`extensions.specific_attribute_policies`)
  */
 internal data class EmbeddedDisclosurePolicy(
     val policyUri: String,
     val type: PolicyType,
-    val laymanUri: String? = null,
     val claimPolicies: List<ClaimPolicy> = emptyList(),
 ) {
 
@@ -167,7 +163,6 @@ private fun X500Name.values(type: ASN1ObjectIdentifier): List<String> =
 
 private const val POLICY_URI = "policy_uri"
 private const val POLICY = "policy"
-private const val LAYMAN_URI = "layman_uri"
 private const val NONE = "none"
 private const val AUTHORIZED_RP_IDS = "authorized_rp_ids"
 private const val AUTHORIZED_CERT_SUBJECT_DNS = "authorized_cert_subject_DNs"
@@ -175,11 +170,10 @@ private const val EXTENSIONS = "extensions"
 private const val SPECIFIC_ATTRIBUTE_POLICIES = "specific_attribute_policies"
 
 private fun JsonObject.toPolicy(): EmbeddedDisclosurePolicy? {
-    val policyUri = get(POLICY_URI)?.stringOrNull() ?: return null
-    val laymanUri = get(LAYMAN_URI)?.let { it.stringOrNull() ?: return null }?.takeIf { it.isHttpsUri() }
+    val policyUri = get(POLICY_URI)?.stringOrNull()?.takeIf { it.isNotBlank() } ?: return null
     val type = get(POLICY)?.toPolicyType() ?: return null
     val claimPolicies = get(EXTENSIONS)?.let { (it as? JsonObject)?.toClaimPolicies() ?: return null }
-    return EmbeddedDisclosurePolicy(policyUri, type, laymanUri, claimPolicies.orEmpty())
+    return EmbeddedDisclosurePolicy(policyUri, type, claimPolicies.orEmpty())
 }
 
 /**
@@ -237,10 +231,6 @@ private fun String.toAuthorizedRelyingParty(): AuthorizedRelyingParty? {
     return if (wrpIdentifier.isEmpty() || serviceIdentifier.isEmpty()) null
     else AuthorizedRelyingParty.WrpService(wrpIdentifier, serviceIdentifier)
 }
-
-/** Whether this is an absolute `https` URI, the only kind of link shown to the user. */
-private fun String.isHttpsUri(): Boolean =
-    runCatching { URI(this) }.getOrNull()?.let { it.isAbsolute && it.scheme.equals("https", ignoreCase = true) } == true
 
 private fun JsonElement.stringOrNull(): String? = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
 

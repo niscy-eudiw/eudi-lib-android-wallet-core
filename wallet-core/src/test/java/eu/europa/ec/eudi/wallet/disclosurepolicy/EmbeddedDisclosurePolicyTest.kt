@@ -392,19 +392,28 @@ class EmbeddedDisclosurePolicyTest {
     }
 
     @Test
-    fun `a layman uri that is not an absolute https uri is left out`() {
-        val result = evaluate(
-            """
-            {
-              "policy_uri": "$POLICY_URI",
-              "policy": $DOCUMENT_RESTRICTED,
-              "layman_uri": "javascript:alert(1)"
-            }
-            """,
-            registration = registration("LEIXG-1"),
-        )
+    fun `a blank policy uri makes the policy malformed`() {
+        val result = evaluate("""{"policy_uri": " ", "policy": "none"}""")
 
-        assertEquals(NotSatisfied(POLICY_URI, laymanUri = null), result)
+        assertEquals(CannotEvaluate(Reason.MALFORMED_POLICY), result)
+    }
+
+    @Test
+    fun `a policy published as null cannot be evaluated`() {
+        val document = documentIssuedWith("""{"embedded_disclosure_policy": null}""")
+
+        val result = document.evaluateDisclosurePolicy(request(emptyList()), claims = emptyList()).documentResult
+
+        assertEquals(CannotEvaluate(Reason.MALFORMED_POLICY), result)
+    }
+
+    @Test
+    fun `a document issued without a policy has no restriction`() {
+        val document = documentIssuedWith("""{}""")
+
+        val result = document.evaluateDisclosurePolicy(request(emptyList()), claims = emptyList()).documentResult
+
+        assertEquals(NoPolicy, result)
     }
 
     @Test
@@ -508,39 +517,19 @@ class EmbeddedDisclosurePolicyTest {
 
     @Test
     fun `a policy published by the issuer is stored with the document and evaluated for a request`() {
-        // The credential configuration as openid4vci-kt hands it over, with the policy among the
-        // members it does not interpret.
-        val configuration = SdJwtVcCredential(
-            credentialMetadata = CredentialMetadata(display = emptyList()),
-            type = PID_VCT,
-            customParameters = Json.parseToJsonElement(
-                """
-                {
-                  "embedded_disclosure_policy": {
-                    "policy_uri": "$POLICY_URI",
-                    "policy": { "authorized_rp_ids": ["LEIXG-2, Service 1"] },
-                    "layman_uri": "$LAYMAN_URI",
-                    "extensions": { "specific_attribute_policies": { "$PID_VCT, address": "none" } }
-                  }
-                }
-                """
-            ).jsonObject,
+        val document = documentIssuedWith(
+            """
+            {
+              "embedded_disclosure_policy": {
+                "policy_uri": "$POLICY_URI",
+                "policy": { "authorized_rp_ids": ["LEIXG-2, Service 1"] },
+                "extensions": { "specific_attribute_policies": { "$PID_VCT, address": "none" } }
+              }
+            }
+            """
         )
 
-        // Issuance: the policy is extracted into the issuer metadata of the document, which is
-        // stored as JSON and read back when the document is loaded.
-        val issued = Offer.OfferedDocument(
-            offer = offer(),
-            configurationIdentifier = CredentialConfigurationIdentifier("pid"),
-            configuration = configuration,
-        ).extractIssuerMetadata()
-        val reloaded = IssuerMetadata.fromJson(issued.toJson()).getOrThrow()
-
         // Presentation: a verified relying party that the policy of the document does not list.
-        val document = mockk<Document> {
-            every { issuerMetadata } returns reloaded
-            every { format } returns SdJwtVcFormat(PID_VCT)
-        }
         val evaluation = document.evaluateDisclosurePolicy(
             request(
                 listOf(certificate(BCStyle.ORGANIZATION_IDENTIFIER, "LEIXG-1")),
@@ -549,8 +538,8 @@ class EmbeddedDisclosurePolicyTest {
             claims = listOf(GIVEN_NAME, STREET_ADDRESS),
         )
 
-        assertEquals(NotSatisfied(POLICY_URI, LAYMAN_URI), evaluation.documentResult)
-        assertEquals(NotSatisfied(POLICY_URI, LAYMAN_URI), evaluation.claimResults[GIVEN_NAME])
+        assertEquals(NotSatisfied(POLICY_URI), evaluation.documentResult)
+        assertEquals(NotSatisfied(POLICY_URI), evaluation.claimResults[GIVEN_NAME])
         assertEquals(NoPolicy, evaluation.claimResults[STREET_ADDRESS])
     }
 
@@ -576,7 +565,7 @@ class EmbeddedDisclosurePolicyTest {
             registration = registration("LEIXG-1"),
         )
 
-        assertEquals(NotSatisfied(policyUri = POLICY_URI, laymanUri = LAYMAN_URI), result)
+        assertEquals(NotSatisfied(POLICY_URI), result)
     }
 
     @Test
@@ -711,16 +700,37 @@ class EmbeddedDisclosurePolicyTest {
 }
 
 private const val POLICY_URI = "https://issuer.example.com/edp/v1"
-private const val LAYMAN_URI = "https://issuer.example.com/edp"
 
 private fun authorizedRelyingParties(vararg entries: String): String =
     """
     {
       "policy_uri": "$POLICY_URI",
-      "policy": {"authorized_rp_ids": [${entries.joinToString { "\"$it\"" }}]},
-      "layman_uri": "$LAYMAN_URI"
+      "policy": {"authorized_rp_ids": [${entries.joinToString { "\"$it\"" }}]}
     }
     """
+
+/**
+ * An SD-JWT VC document issued from a credential configuration whose members that openid4vci-kt does
+ * not interpret are [customParameters]: its issuer metadata is extracted, stored as JSON and read
+ * back, as when the document is loaded.
+ */
+private fun documentIssuedWith(customParameters: String): Document {
+    val configuration = SdJwtVcCredential(
+        credentialMetadata = CredentialMetadata(display = emptyList()),
+        type = PID_VCT,
+        customParameters = Json.parseToJsonElement(customParameters).jsonObject,
+    )
+    val issued = Offer.OfferedDocument(
+        offer = offer(),
+        configurationIdentifier = CredentialConfigurationIdentifier("pid"),
+        configuration = configuration,
+    ).extractIssuerMetadata()
+    val reloaded = IssuerMetadata.fromJson(issued.toJson()).getOrThrow()
+    return mockk {
+        every { issuerMetadata } returns reloaded
+        every { format } returns SdJwtVcFormat(PID_VCT)
+    }
+}
 
 private fun registration(wrpIdentifier: String): RegistrationCertificate =
     RegistrationCertificate(identifiers = listOf(RegistrationIdentifier(wrpIdentifier)))

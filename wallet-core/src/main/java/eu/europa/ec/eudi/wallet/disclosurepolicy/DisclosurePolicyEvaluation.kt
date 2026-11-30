@@ -51,26 +51,18 @@ sealed interface DisclosurePolicyResult {
      * The relying party does not meet the policy.
      *
      * @property policyUri the URI that identifies the policy
-     * @property laymanUri the address of a page that explains the policy to the user, if the issuer
-     * published one
      */
-    data class NotSatisfied(
-        val policyUri: String,
-        val laymanUri: String? = null,
-    ) : DisclosurePolicyResult
+    data class NotSatisfied(val policyUri: String) : DisclosurePolicyResult
 
     /**
      * The policy could not be evaluated.
      *
      * @property reason the reason the policy could not be evaluated
      * @property policyUri the URI that identifies the policy, or `null` when it could not be read
-     * @property laymanUri the address of a page that explains the policy to the user, or `null` when
-     * the issuer did not publish one or the policy could not be read
      */
     data class CannotEvaluate(
         val reason: Reason,
         val policyUri: String? = null,
-        val laymanUri: String? = null,
     ) : DisclosurePolicyResult {
 
         /** The reasons a policy cannot be evaluated. */
@@ -307,10 +299,9 @@ private fun evaluateAuthorizedRelyingParties(
     return policy.notSatisfied()
 }
 
-private fun EmbeddedDisclosurePolicy.notSatisfied(): NotSatisfied = NotSatisfied(policyUri, laymanUri)
+private fun EmbeddedDisclosurePolicy.notSatisfied(): NotSatisfied = NotSatisfied(policyUri)
 
-private fun EmbeddedDisclosurePolicy.cannotEvaluate(reason: Reason): CannotEvaluate =
-    CannotEvaluate(reason, policyUri, laymanUri)
+private fun EmbeddedDisclosurePolicy.cannotEvaluate(reason: Reason): CannotEvaluate = CannotEvaluate(reason, policyUri)
 
 /**
  * Returns the identifier in the access certificate of the relying party, when the request has a

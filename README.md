@@ -2896,8 +2896,8 @@ certificate gets `CannotEvaluate` rather than `NotSatisfied`.
 |----------------------------------|--------------------------------------------------------------------|------------------------------------------------------------------------------------------------------------------------------------|
 | `NoPolicy`                       | The document has no policy, or its policy sets no restriction      | Nothing                                                                                                                            |
 | `Satisfied`                      | The relying party meets the policy                                 | Nothing                                                                                                                            |
-| `NotSatisfied(policyUri, laymanUri)`           | The relying party does not meet the policy                         | A warning, e.g. "The issuer of your *document* does not want you to share it with *relying party*", and `laymanUri` as a link |
-| `CannotEvaluate(reason, policyUri, laymanUri)` | The policy could not be evaluated                                  | A warning that the issuer's policy could not be checked, and `laymanUri` as a link                                           |
+| `NotSatisfied(policyUri)`          | The relying party does not meet the policy                         | A warning, e.g. "The issuer of your *document* does not want you to share it with *relying party*" |
+| `CannotEvaluate(reason, policyUri)` | The policy could not be evaluated                                  | A warning that the issuer's policy could not be checked                                            |
 
 The results carry only what the application shows to the user, not the rules of the policy.
 
@@ -2929,9 +2929,9 @@ The `reason` of `CannotEvaluate` is one of:
   issuer of the signer, are not compared.
 - Pass the claims of the document from the presentment selection. An empty list means that the
   request selects none of its selectively disclosable claims, such as a DCQL credential query without
-  `claims`; only the policy of the document is then evaluated. A claim policy for a claim that the
-  issuer did not make selectively disclosable is not evaluated, since such a claim does not appear in
-  the selection.
+  `claims`; only the policy of the document is then evaluated. A claim that the request does not name
+  is not evaluated, even when it is presented because the issuer did not make it selectively
+  disclosable.
 
 #### Rejecting a Presentation
 To reject a remote presentation request and notify the Verifier that the user has declined, call the `wallet.rejectRemotePresentation()` method

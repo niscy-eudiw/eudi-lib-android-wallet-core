@@ -24,6 +24,7 @@ import eu.europa.ec.eudi.wallet.disclosurepolicy.EmbeddedDisclosurePolicy
 import eu.europa.ec.eudi.wallet.document.metadata.IssuerMetadata
 import eu.europa.ec.eudi.wallet.issue.openid4vci.Offer.OfferedDocument
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
 
 fun OfferedDocument.extractIssuerMetadata(): IssuerMetadata {
 
@@ -47,8 +48,10 @@ fun OfferedDocument.extractIssuerMetadata(): IssuerMetadata {
                 logo = it.logo?.toDocumentLogo()
             )
         },
+        // A policy written as null is not a valid policy. It is stored as an empty object, since null
+        // would be read back as no policy; a member that is absent is stored as no policy.
         embeddedDisclosurePolicy = configuration.customParameters[EmbeddedDisclosurePolicy.CREDENTIAL_CONFIGURATION_PARAMETER]
-            ?.takeUnless { it is JsonNull }
+            ?.let { if (it is JsonNull) JsonObject(emptyMap()) else it }
     )
 }
 
