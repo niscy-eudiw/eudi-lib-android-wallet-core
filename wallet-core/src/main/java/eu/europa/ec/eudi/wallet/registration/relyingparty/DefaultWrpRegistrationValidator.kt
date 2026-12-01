@@ -60,7 +60,7 @@ internal class DefaultWrpRegistrationValidator(
 
         return when (val authentication = authenticator.authenticate(certificate)) {
             is WrprcAuthentication.Authentic ->
-                authentication.attachSignerChain(
+                authentication.attachTrustedPath(
                     evaluator.evaluate(
                         registration = authentication.registration,
                         accessCertificate = readerAccessChain.firstOrNull(),

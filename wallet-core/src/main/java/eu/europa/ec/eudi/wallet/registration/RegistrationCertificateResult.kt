@@ -37,14 +37,15 @@ sealed interface RegistrationCertificateResult : WrpRegistrationInfo {
      * @property overProvidedAttestations the offered attestation types outside the issuer's
      *   registered scope, on the issuance path; the user is to be warned about these, and the issuance
      *   stops (ARF RPRC_23). Attestation-level, since `provides_attestations` has no claims (ETSI TS 119 472-3)
-     * @property signerChain the trusted certificate chain that signed the registration certificate,
-     *   signer first, on the presentation (relying-party) path; empty when not available
+     * @property trustedPath the validated certification path of the registration certificate's signer,
+     *   signer first and trust anchor last, on the presentation (relying-party) path; only the signer
+     *   when the trust source does not provide the path, and empty when not available
      */
     data class Verified(
         val registration: RegistrationCertificate,
         val overAskedClaims: List<OverAskedClaim> = emptyList(),
         val overProvidedAttestations: List<OverProvidedAttestation> = emptyList(),
-        val signerChain: List<X509Certificate> = emptyList(),
+        val trustedPath: List<X509Certificate> = emptyList(),
     ) : RegistrationCertificateResult
 
     /**

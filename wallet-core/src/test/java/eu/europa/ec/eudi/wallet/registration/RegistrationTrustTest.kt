@@ -34,9 +34,12 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.test.runTest
 import org.bouncycastle.asn1.x500.X500Name
+import org.bouncycastle.asn1.x509.BasicConstraints
+import org.bouncycastle.asn1.x509.Extension
 import org.bouncycastle.cert.jcajce.JcaX509CertificateConverter
 import org.bouncycastle.cert.jcajce.JcaX509v3CertificateBuilder
 import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
@@ -82,7 +85,101 @@ class RegistrationTrustTest {
         issuerKeyPair = otherCaKeyPair,
     )
 
+    private val intermediateKeyPair = ecKeyPair()
+    private val intermediate = certificate(
+        subject = X500Name("CN=Test Intermediate CA"),
+        subjectKeyPair = intermediateKeyPair,
+        issuer = X500Name("CN=Test CA"),
+        issuerKeyPair = caKeyPair,
+        isCa = true,
+    )
+    private val leaf = certificate(
+        subject = X500Name("CN=Test Leaf Signer"),
+        subjectKeyPair = ecKeyPair(),
+        issuer = X500Name("CN=Test Intermediate CA"),
+        issuerKeyPair = intermediateKeyPair,
+    )
+
     private val etsiSource = mockk<IsChainTrustedForEUDIW<List<X509Certificate>, TrustAnchor>>()
+
+    @Test
+    fun `the configured certificates give the validated path up to the trusted certificate`() = runTest {
+        val trust = registrationCertificateTrust(listOf(ca), RevocationPolicy.NoCheck, etsiSource = null)!!
+
+        assertEquals(listOf(leaf, intermediate, ca), trust.trustedPath(listOf(leaf, intermediate)))
+    }
+
+    @Test
+    fun `certificates after the configured trusted certificate are not part of the path`() = runTest {
+        val trust = registrationCertificateTrust(listOf(ca), RevocationPolicy.NoCheck, etsiSource = null)!!
+
+        assertEquals(listOf(leaf, intermediate, ca), trust.trustedPath(listOf(leaf, intermediate, ca, otherCa)))
+    }
+
+    @Test
+    fun `the ETSI trust anchor ends the path`() = runTest {
+        val trust = etsiTrust(TrustAnchor(ca, null))
+
+        assertEquals(listOf(leaf, intermediate, ca), trust.trustedPath(listOf(leaf, intermediate)))
+    }
+
+    @Test
+    fun `certificates after the ETSI trust anchor are not part of the path`() = runTest {
+        val trust = etsiTrust(TrustAnchor(ca, null))
+
+        assertEquals(listOf(leaf, intermediate, ca), trust.trustedPath(listOf(leaf, intermediate, ca, otherCa)))
+    }
+
+    @Test
+    fun `with ETSI direct trust the path is the trusted leaf certificate`() = runTest {
+        val trust = etsiTrust(TrustAnchor(leaf, null))
+
+        assertEquals(listOf(leaf), trust.trustedPath(listOf(leaf, intermediate)))
+    }
+
+    @Test
+    fun `a certificate that names the ETSI trust anchor as issuer but is not signed by it does not link to it`() =
+        runTest {
+            val forged = certificate(
+                subject = X500Name("CN=Test Intermediate CA"),
+                subjectKeyPair = intermediateKeyPair,
+                issuer = X500Name("CN=Test CA"),
+                issuerKeyPair = ecKeyPair(),
+                isCa = true,
+            )
+            val trust = etsiTrust(TrustAnchor(ca, null))
+
+            assertEquals(listOf(leaf), trust.trustedPath(listOf(leaf, forged)))
+        }
+
+    @Test
+    fun `an ETSI trust anchor without a certificate gives only the leaf certificate`() = runTest {
+        val trust = etsiTrust(TrustAnchor(ca.subjectX500Principal, ca.publicKey, null))
+
+        assertEquals(listOf(leaf), trust.trustedPath(listOf(leaf, intermediate)))
+    }
+
+    @Test
+    fun `a chain that ETSI does not trust has no path`() = runTest {
+        coEvery { etsiSource.invoke(any(), any()) } returns
+            CertificationChainValidation.NotTrusted(RuntimeException("not trusted"))
+        val trust = registrationCertificateTrust(null, RevocationPolicy.NoCheck, etsiSource)!!
+
+        assertNull(trust.trustedPath(listOf(leaf, intermediate)))
+    }
+
+    @Test
+    fun `a certificate trust that only decides trust gives the leaf certificate as the path`() = runTest {
+        assertEquals(listOf(leaf), CertificateTrust { true }.trustedPath(listOf(leaf, intermediate)))
+        assertNull(CertificateTrust { false }.trustedPath(listOf(leaf, intermediate)))
+    }
+
+    private fun etsiTrust(anchor: TrustAnchor): CertificateTrust {
+        coEvery {
+            etsiSource.invoke(any(), VerificationContext.WalletRelyingPartyRegistrationCertificate)
+        } returns CertificationChainValidation.Trusted(anchor)
+        return registrationCertificateTrust(null, RevocationPolicy.NoCheck, etsiSource)!!
+    }
 
     @Test
     fun `the configured certificates take precedence for the registration certificate signer`() = runTest {
@@ -235,6 +332,7 @@ private fun certificate(
     subjectKeyPair: KeyPair,
     issuer: X500Name,
     issuerKeyPair: KeyPair,
+    isCa: Boolean = false,
 ): X509Certificate {
     val now = Instant.now()
     val builder = JcaX509v3CertificateBuilder(
@@ -245,6 +343,7 @@ private fun certificate(
         subject,
         subjectKeyPair.public,
     )
+    if (isCa) builder.addExtension(Extension.basicConstraints, true, BasicConstraints(true))
     val signer = JcaContentSignerBuilder("SHA256withECDSA").build(issuerKeyPair.private)
     return JcaX509CertificateConverter().getCertificate(builder.build(signer))
 }

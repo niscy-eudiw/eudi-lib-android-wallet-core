@@ -119,7 +119,7 @@ The library supports the following features:
 |                              | DCQL                                                                    | ✅ support for credential_sets  <br />✅ support for claim_sets <br />✅ per-query `multiple` flag <br />✅ per-query `require_cryptographic_holder_binding` flag |                                                                                                                    |
 |                              | Transaction data                                                        | ✅ SD-JWT VC <br />✅ ISO/IEC 18013-5 mdoc                                                                                                                      |                                                                                                                    |
 |                              | Digital Credential API                                                  | ✅ ISO mdoc (`org-iso-mdoc`) <br /> ✅ OpenID4VP (`openid4vp-v1-signed`, `openid4vp-v1-unsigned`)                                                               | Disabled ([DIGITAL_CREDENTIAL_API.md](DIGITAL_CREDENTIAL_API.md))                                                  |
-| **Disclosure Policies**      | Embedded disclosure policies (ETSI TS 119 472-3)                        | ✅ No policy <br /> ✅ Authorized relying parties <br /> ✅ Specific roots of trust <br /> ✅ Claim policies                                                       | Evaluated on request (`evaluateDisclosurePolicy`)                                                                  |
+| **Disclosure Policies**      | Embedded disclosure policies (ETSI TS 119 472-3)                        | ✅ No policy <br /> ✅ Authorized relying parties <br /> ✅ Specific roots of trust <br /> ✅ Claim policies                                                       | Evaluated on request (`evaluateDisclosurePolicy`); see [EMBEDDED_DISCLOSURE_POLICY.md](EMBEDDED_DISCLOSURE_POLICY.md) |
 | **Trust Mark**               | EUDI Wallet Trust Mark (EC TS01 v1.2)                                   | ✅ Static (pre-distribution) <br /> ✅ Dynamic (on-demand via provider)                                                                                         |                                                                                                                    |
 |                              | Trust Mark resource fetching                                            | ✅                                                                                                                                                             |                                                                                                                    |
 
@@ -2833,6 +2833,10 @@ a relying party has to meet to receive the document (ETSI TS 119 472-3, clause 4
 library stores the policy with the document during issuance. During presentation, the application
 evaluates the policy, informs the user of the result, and lets the user decide.
 
+This section is a summary for applications. The policy encoding, the evaluation rules for each kind
+of policy, the security considerations and the interpretations the library makes are described in
+[EMBEDDED_DISCLOSURE_POLICY.md](EMBEDDED_DISCLOSURE_POLICY.md).
+
 ##### How it works
 
 1. **Issuance**: the library reads the policy from the issuer metadata and stores it with the
@@ -2907,7 +2911,7 @@ The `reason` of `CannotEvaluate` is one of:
 |-----------------------------------------|------------------------------------------------------------------------------------------------------|
 | `MALFORMED_POLICY`                      | The stored policy does not follow the expected format                                                |
 | `RELYING_PARTY_NOT_IDENTIFIED`          | The policy needs the relying party to be authenticated, and the request does not have a single requester identity with a trusted access certificate that carries an identifier |
-| `REGISTRATION_CERTIFICATE_NOT_VERIFIED` | The policy lists wallet-relying party identifiers or certificate subjects, and the request has no verified registration certificate, or its signer chain is not available |
+| `REGISTRATION_CERTIFICATE_NOT_VERIFIED` | The policy lists wallet-relying party identifiers or certificate subjects, and the request has no verified registration certificate, or its trusted path is not available |
 
 ##### Requirements and limitations
 
@@ -2923,10 +2927,11 @@ The `reason` of `CannotEvaluate` is one of:
 - A relying party listed by distinguished name is matched by the organization identifier, or for a
   natural person the serial number, of its access certificate; the other attributes of the name are
   not compared.
-- A policy that lists certificate subjects is compared with the subject of the certificate that
-  signed the registration certificate and with the subject of its issuer, the names that the trust
-  validation always covers. Certificates further up the chain, such as a root that is not the direct
-  issuer of the signer, are not compared.
+- A policy that lists certificate subjects is compared with the subjects of the validated
+  certification path of the registration certificate's signer, from the signer up to and including
+  the trust anchor. Certificates that the relying party appends beyond the trust anchor are not
+  compared. When the trust anchor cannot be placed in the path, as with an ETSI trust anchor given
+  without a certificate, only the subjects of the signer and of its issuer are compared.
 - Pass the claims of the document from the presentment selection. An empty list means that the
   request selects none of its selectively disclosable claims, such as a DCQL credential query without
   `claims`; only the policy of the document is then evaluated. A claim that the request does not name

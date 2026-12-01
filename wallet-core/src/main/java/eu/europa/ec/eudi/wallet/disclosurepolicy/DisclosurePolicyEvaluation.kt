@@ -78,7 +78,8 @@ sealed interface DisclosurePolicyResult {
 
             /**
              * The policy lists services of registered relying parties or certificate subjects, and the
-             * relying party has no verified registration certificate, or its signer chain is not available.
+             * relying party has no verified registration certificate, or the trusted path of its signer is
+             * not available.
              */
             REGISTRATION_CERTIFICATE_NOT_VERIFIED,
         }
@@ -238,10 +239,15 @@ private val DisclosurePolicyResult.severity: Int
     }
 
 /**
- * The policy is met when one of its subjects is the subject of the certificate that signed the
- * verified registration certificate, or the subject of the issuer of that certificate. The trust
- * validation of the chain always covers that certificate, and so both names. The other certificates
- * of the chain are not compared, since it is not known here how far the validation went.
+ * The policy is met when one of its subjects is the subject of a certificate in the validated
+ * certification path of the verified registration certificate's signer, from the signer up to and
+ * including the trust anchor, or the issuer named in the signer certificate.
+ *
+ * With a full path, the signer's issuer is the next certificate of the path, so comparing it adds
+ * nothing. It matters when the trust source provides only the signer: the issuer certificate is then
+ * missing, but its name is still reliable, since the signer was validated only if it verifies with
+ * the key of a certificate or trust anchor of that name. When the signer is itself the trust anchor,
+ * the name comes from a certificate trusted as configured.
  */
 private fun evaluateAuthorizedCertificateSubjects(
     policy: EmbeddedDisclosurePolicy,
@@ -249,17 +255,15 @@ private fun evaluateAuthorizedCertificateSubjects(
     relyingParty: RelyingParty,
 ): DisclosurePolicyResult {
     val registration = relyingParty.registration ?: return policy.cannotEvaluate(relyingParty.noRegistrationReason)
-    val signerNames = registration.signerChain.firstOrNull()?.let { signer ->
-        runCatching {
-            listOf(
-                X500Name.getInstance(signer.subjectX500Principal.encoded),
-                X500Name.getInstance(signer.issuerX500Principal.encoded),
-            )
-        }.getOrNull()
-    } ?: return policy.cannotEvaluate(Reason.REGISTRATION_CERTIFICATE_NOT_VERIFIED)
+    val signer = registration.trustedPath.firstOrNull()
+        ?: return policy.cannotEvaluate(Reason.REGISTRATION_CERTIFICATE_NOT_VERIFIED)
+    val pathNames = runCatching {
+        registration.trustedPath.map { X500Name.getInstance(it.subjectX500Principal.encoded) } +
+            X500Name.getInstance(signer.issuerX500Principal.encoded)
+    }.getOrElse { return policy.cannotEvaluate(Reason.REGISTRATION_CERTIFICATE_NOT_VERIFIED) }
     val matched = type.subjectDns.any { subjectDn ->
         val authorized = policyDistinguishedName(subjectDn) ?: return@any false
-        signerNames.any { authorized == it }
+        pathNames.any { authorized == it }
     }
     return if (matched) Satisfied else policy.notSatisfied()
 }

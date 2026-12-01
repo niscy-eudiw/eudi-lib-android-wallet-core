@@ -83,9 +83,11 @@ next, and then over-providing; on the presentation path, over-asking.
 
 Both paths produce a `RegistrationCertificateResult`:
 
-- **`Verified(registration, overAskedClaims, overProvidedAttestations, signerChain)`** — the
-  certificate was authenticated and validated. On the presentation path, `signerChain` holds the
-  trusted certificate chain that signed it, signer first.
+- **`Verified(registration, overAskedClaims, overProvidedAttestations, trustedPath)`** — the
+  certificate was authenticated and validated. On the presentation path, `trustedPath` holds the
+  validated certification path of its signer, signer first and trust anchor last. It holds only the
+  signer when the trust anchor cannot be placed in the path, as with an ETSI trust anchor given
+  without a certificate.
 - **`Failed(reason, registration?)`** — validation did not pass; `reason` is a
   `RegistrationFailureReason`. `registration` carries the parsed content when it was read before the
   failing check (for example an expired or revoked certificate), so the user can still be shown who

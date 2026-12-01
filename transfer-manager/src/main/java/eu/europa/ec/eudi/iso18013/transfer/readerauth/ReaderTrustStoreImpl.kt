@@ -67,8 +67,19 @@ class ReaderTrustStoreImpl(
      * @param chainToDocumentSigner The certificate chain leading to the document signer's certificate.
      * @return `true` if the certification trust path is valid, `false` otherwise.
      */
-    override fun validateCertificationTrustPath(chainToDocumentSigner: List<X509Certificate>): Boolean {
-        if (chainToDocumentSigner.isEmpty()) return false
+    override fun validateCertificationTrustPath(chainToDocumentSigner: List<X509Certificate>): Boolean =
+        validatedCertificationTrustPath(chainToDocumentSigner) != null
+
+    /**
+     * Validates the certification trust path of a document signer as [validateCertificationTrustPath]
+     * does and returns it: the certificates of the chain up to the first trusted certificate, followed
+     * by the trusted certificate that anchors the path.
+     *
+     * @param chainToDocumentSigner The certificate chain leading to the document signer's certificate.
+     * @return the validated certification path, or `null` if it is not valid.
+     */
+    override fun validatedCertificationTrustPath(chainToDocumentSigner: List<X509Certificate>): List<X509Certificate>? {
+        if (chainToDocumentSigner.isEmpty()) return null
 
         val firstTrustedIndex = (1 until chainToDocumentSigner.size)
             .firstOrNull { chainToDocumentSigner[it] in trustedCertificates }
@@ -121,7 +132,11 @@ class ReaderTrustStoreImpl(
                 .validate(certPath, params) as PKIXCertPathValidatorResult
             val trustedRootCA = certPathValidationResult.trustAnchor.trustedCert
 
-            profileValidation.validate(certificationPath, trustedRootCA)
+            if (profileValidation.validate(certificationPath, trustedRootCA)) {
+                certificationPath + trustedRootCA
+            } else {
+                null
+            }
         } catch (e: Exception) {
             when (e) {
                 is InvalidAlgorithmParameterException ->
@@ -131,7 +146,7 @@ class ReaderTrustStoreImpl(
                 is CertPathValidatorException -> errorLogger(TAG, "CERTIFICATE_PATH_ERROR", e)
                 else -> errorLogger(TAG, "UNKNOWN_ERROR", e)
             }
-            false
+            null
         }
     }
 

@@ -54,7 +54,7 @@ internal fun wrpRegistrationCertificatePolicy(
         val result = if (serialized == null) {
             RegistrationCertificateResult.Failed(RegistrationFailureReason.MALFORMED)
         } else when (val authentication = authenticator.authenticate(serialized)) {
-            is WrprcAuthentication.Authentic -> authentication.attachSignerChain(
+            is WrprcAuthentication.Authentic -> authentication.attachTrustedPath(
                 evaluator.evaluate(
                     registration = authentication.registration,
                     accessCertificate = accessCertificate,

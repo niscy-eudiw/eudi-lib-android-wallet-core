@@ -56,6 +56,21 @@ interface ReaderTrustStore {
      */
     fun validateCertificationTrustPath(chainToDocumentSigner: List<X509Certificate>): Boolean
 
+    /**
+     * This method validates the given certificate chain as [validateCertificationTrustPath] does and
+     * returns the validated certification path: the document signer first and the trusted certificate
+     * that anchors the path last. Certificates of the chain beyond that trusted certificate are not
+     * part of the path.
+     *
+     * The default implementation does not know the path beyond the document signer, so it returns
+     * only the document signer certificate when the chain is valid.
+     *
+     * @param chainToDocumentSigner the document signer, intermediate certificates and optional root certificate
+     * @return the validated certification path, or null if the certificate chain is not valid
+     */
+    fun validatedCertificationTrustPath(chainToDocumentSigner: List<X509Certificate>): List<X509Certificate>? =
+        if (validateCertificationTrustPath(chainToDocumentSigner)) chainToDocumentSigner.take(1) else null
+
     companion object {
         /**
          * Returns a default trust store that uses the given list of trusted certificates.

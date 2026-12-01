@@ -53,7 +53,7 @@ class WrprcAuthenticatorTest {
 
     @Test
     fun `a well-formed trusted certificate is authenticated`() = runTest {
-        coEvery { certificateTrust.isTrusted(any()) } returns true
+        coEvery { certificateTrust.trustedPath(any()) } returns listOf(providerCertificate)
         val serialized = wrprcJwt(providerKeyPair, providerCertificate, payload(sub = "ORG-123"))
 
         val result = DefaultWrprcAuthenticator(certificateTrust).authenticate(serialized)
@@ -61,7 +61,37 @@ class WrprcAuthenticatorTest {
         val authentic = assertIs<WrprcAuthentication.Authentic>(result)
         assertEquals("Nordic Bank", authentic.registration.name)
         assertEquals("ORG-123", authentic.registration.identifiers.single().value)
-        assertEquals(listOf(providerCertificate), authentic.signerChain)
+        assertEquals(listOf(providerCertificate), authentic.trustedPath)
+    }
+
+    @Test
+    fun `the authenticated certificate carries the validated path, not the presented chain`() = runTest {
+        val anchor = selfSignedCertificate(ecKeyPair(), X500Name("CN=Trust Anchor"))
+        coEvery { certificateTrust.trustedPath(listOf(providerCertificate)) } returns listOf(providerCertificate, anchor)
+        val serialized = wrprcJwt(providerKeyPair, providerCertificate, payload(sub = "ORG-123"))
+
+        val result = DefaultWrprcAuthenticator(certificateTrust).authenticate(serialized)
+
+        assertEquals(listOf(providerCertificate, anchor), assertIs<WrprcAuthentication.Authentic>(result).trustedPath)
+    }
+
+    @Test
+    fun `a trust source that provides only isTrusted yields the signer as the path`() = runTest {
+        val serialized = wrprcJwt(providerKeyPair, providerCertificate, payload(sub = "ORG-123"))
+
+        val result = DefaultWrprcAuthenticator(CertificateTrust { true }).authenticate(serialized)
+
+        assertEquals(listOf(providerCertificate), assertIs<WrprcAuthentication.Authentic>(result).trustedPath)
+    }
+
+    @Test
+    fun `an empty trusted path is treated as untrusted`() = runTest {
+        coEvery { certificateTrust.trustedPath(any()) } returns emptyList()
+        val serialized = wrprcJwt(providerKeyPair, providerCertificate, payload(sub = "ORG-123"))
+
+        val result = DefaultWrprcAuthenticator(certificateTrust).authenticate(serialized)
+
+        assertEquals(RegistrationFailureReason.UNTRUSTED_PROVIDER, result.failureReason())
     }
 
     @Test
@@ -94,7 +124,7 @@ class WrprcAuthenticatorTest {
 
     @Test
     fun `a certificate from an untrusted provider is rejected`() = runTest {
-        coEvery { certificateTrust.isTrusted(any()) } returns false
+        coEvery { certificateTrust.trustedPath(any()) } returns null
         val serialized = wrprcJwt(providerKeyPair, providerCertificate, payload(sub = "ORG-123"))
 
         val result = DefaultWrprcAuthenticator(certificateTrust).authenticate(serialized)
@@ -104,7 +134,7 @@ class WrprcAuthenticatorTest {
 
     @Test
     fun `a failing trust evaluation is treated as untrusted`() = runTest {
-        coEvery { certificateTrust.isTrusted(any()) } throws
+        coEvery { certificateTrust.trustedPath(any()) } throws
             RuntimeException("trust store unavailable")
         val serialized = wrprcJwt(providerKeyPair, providerCertificate, payload(sub = "ORG-123"))
 
@@ -115,7 +145,7 @@ class WrprcAuthenticatorTest {
 
     @Test
     fun `a certificate with an unexpected typ header is rejected as malformed`() = runTest {
-        coEvery { certificateTrust.isTrusted(any()) } returns true
+        coEvery { certificateTrust.trustedPath(any()) } returns listOf(providerCertificate)
         // typ must be rc-wrp+jwt
         val serialized = wrprcJwt(providerKeyPair, providerCertificate, payload(sub = "ORG-123"), type = "jwt")
 

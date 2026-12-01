@@ -35,20 +35,21 @@ internal sealed interface WrprcAuthentication {
     /**
      * The certificate is authentic and describes the given [registration].
      *
-     * @property signerChain the trusted certificate chain that signed the certificate, signer first
+     * @property trustedPath the validated certification path of the certificate's signer, signer
+     *   first and trust anchor last
      */
     data class Authentic(
         val registration: RegistrationCertificate,
-        val signerChain: List<X509Certificate> = emptyList(),
+        val trustedPath: List<X509Certificate> = emptyList(),
     ) : WrprcAuthentication {
 
         /**
-         * Attaches [signerChain] to a [RegistrationCertificateResult.Verified] result of evaluating
+         * Attaches [trustedPath] to a [RegistrationCertificateResult.Verified] result of evaluating
          * [registration]; any other result is returned unchanged.
          */
-        fun attachSignerChain(result: RegistrationCertificateResult): RegistrationCertificateResult =
-            if (result is RegistrationCertificateResult.Verified && signerChain.isNotEmpty()) {
-                result.copy(signerChain = signerChain)
+        fun attachTrustedPath(result: RegistrationCertificateResult): RegistrationCertificateResult =
+            if (result is RegistrationCertificateResult.Verified && trustedPath.isNotEmpty()) {
+                result.copy(trustedPath = trustedPath)
             } else {
                 result
             }
@@ -95,13 +96,13 @@ internal class DefaultWrprcAuthenticator(
             is RegistrationCertificateParseResult.Parsed -> result
         }
 
-        val trusted = runCatching {
-            certificateTrust.isTrusted(parsed.chain)
+        val trustedPath = runCatching {
+            certificateTrust.trustedPath(parsed.chain)
         }.getOrElse {
             logger?.e(TAG, "chain trust evaluation failed: ${it.message}", it)
             return invalid(RegistrationFailureReason.UNTRUSTED_PROVIDER, "chain trust evaluation failed")
         }
-        if (!trusted) {
+        if (trustedPath.isNullOrEmpty()) {
             return invalid(
                 RegistrationFailureReason.UNTRUSTED_PROVIDER,
                 "chain is not trusted, leaf=${parsed.chain.firstOrNull()?.subjectX500Principal}"
@@ -109,7 +110,7 @@ internal class DefaultWrprcAuthenticator(
         }
 
         logger?.d(TAG, "registration certificate authenticated")
-        return WrprcAuthentication.Authentic(parsed.registration, parsed.chain)
+        return WrprcAuthentication.Authentic(parsed.registration, trustedPath)
     }
 
     private fun invalid(

@@ -68,10 +68,10 @@ class DefaultWrpRegistrationValidatorTest {
     }
 
     @Test
-    fun `the signer chain of an authentic certificate is attached to a verified evaluation`() = runTest {
+    fun `the trusted path of an authentic certificate is attached to a verified evaluation`() = runTest {
         val registration = RegistrationCertificate(name = "Nordic Bank")
-        val signerChain = listOf(mockk<X509Certificate>())
-        coEvery { authenticator.authenticate(any()) } returns WrprcAuthentication.Authentic(registration, signerChain)
+        val trustedPath = listOf(mockk<X509Certificate>())
+        coEvery { authenticator.authenticate(any()) } returns WrprcAuthentication.Authentic(registration, trustedPath)
         coEvery { evaluator.evaluate(registration, any(), any()) } returns
             RegistrationCertificateResult.Verified(registration = registration)
 
@@ -81,7 +81,7 @@ class DefaultWrpRegistrationValidatorTest {
             requestedDocuments = emptyList()
         )
 
-        assertEquals(signerChain, (result as RegistrationCertificateResult.Verified).signerChain)
+        assertEquals(trustedPath, (result as RegistrationCertificateResult.Verified).trustedPath)
     }
 
     @Test

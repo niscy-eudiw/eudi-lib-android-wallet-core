@@ -38,8 +38,10 @@ import java.security.cert.PKIXRevocationChecker
 import java.security.cert.TrustAnchor
 import java.security.cert.X509Certificate
 import java.util.Date
+import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class ReaderTrustStoreImplTest {
@@ -114,6 +116,63 @@ class ReaderTrustStoreImplTest {
 
         assertTrue(trustStore.validateCertificationTrustPath(listOf(leaf, intermediate, root)))
         verify(exactly = 1) { profileValidation.validate(listOf(leaf), intermediate) }
+    }
+
+    @Test
+    fun testValidatedPathEndsWithTheTrustedCertificateThatAnchorsIt() {
+        val (leaf, intermediate, root) = loadValidThreeCertChain()
+
+        val trustStore = ReaderTrustStoreImpl(
+            trustedCertificates = listOf(root),
+            profileValidation = { _, _ -> true },
+            revocationPolicy = RevocationPolicy.NoCheck,
+            errorLogger = { _, _, _ -> }
+        )
+
+        assertEquals(listOf(leaf, intermediate, root), trustStore.validatedCertificationTrustPath(listOf(leaf, intermediate)))
+        assertEquals(
+            listOf(leaf, intermediate, root),
+            trustStore.validatedCertificationTrustPath(listOf(leaf, intermediate, root, rootCertificate))
+        )
+    }
+
+    @Test
+    fun testValidatedPathStopsAtTheFirstTrustedCertificate() {
+        val (leaf, intermediate, root) = loadValidThreeCertChain()
+
+        val trustStore = ReaderTrustStoreImpl(
+            trustedCertificates = listOf(root, intermediate),
+            profileValidation = { _, _ -> true },
+            revocationPolicy = RevocationPolicy.NoCheck,
+            errorLogger = { _, _, _ -> }
+        )
+
+        assertEquals(listOf(leaf, intermediate), trustStore.validatedCertificationTrustPath(listOf(leaf, intermediate, root)))
+    }
+
+    @Test
+    fun testNoValidatedPathForAnInvalidChain() {
+        val trustStore = ReaderTrustStoreImpl(
+            trustedCertificates = emptyList(),
+            profileValidation = { _, _ -> true },
+            revocationPolicy = RevocationPolicy.NoCheck,
+            errorLogger = { _, _, _ -> }
+        )
+
+        assertNull(trustStore.validatedCertificationTrustPath(listOf(leafCertificate, rootCertificate)))
+    }
+
+    @Test
+    fun testDefaultValidatedPathIsTheSignerOfAValidChain() {
+        val (leaf, intermediate, _) = loadValidThreeCertChain()
+        val trustStore = object : ReaderTrustStore {
+            override fun createCertificationTrustPath(chain: List<X509Certificate>): List<X509Certificate>? = null
+            override fun validateCertificationTrustPath(chainToDocumentSigner: List<X509Certificate>): Boolean =
+                chainToDocumentSigner.first() == leaf
+        }
+
+        assertEquals(listOf(leaf), trustStore.validatedCertificationTrustPath(listOf(leaf, intermediate)))
+        assertNull(trustStore.validatedCertificationTrustPath(listOf(intermediate)))
     }
 
     @Test

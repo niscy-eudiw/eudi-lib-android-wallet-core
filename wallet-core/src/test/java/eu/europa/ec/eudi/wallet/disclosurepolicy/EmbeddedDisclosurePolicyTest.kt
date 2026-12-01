@@ -72,8 +72,6 @@ import org.multipaz.trustmanagement.TrustMetadata
 import java.math.BigInteger
 import java.security.KeyPair
 import java.security.KeyPairGenerator
-import java.security.PrivateKey
-import java.security.PublicKey
 import java.security.SecureRandom
 import java.security.cert.X509Certificate
 import java.security.spec.ECGenParameterSpec
@@ -138,20 +136,20 @@ class EmbeddedDisclosurePolicyTest {
     }
 
     @Test
-    fun `a certificate of the registration signer chain satisfies the policy`() {
-        assertEquals(Satisfied, evaluateWithSignerChain(authorizedCertificateSubjects(INTERMEDIATE_CA)))
+    fun `a certificate of the registration trusted path satisfies the policy`() {
+        assertEquals(Satisfied, evaluateWithTrustedPath(authorizedCertificateSubjects(INTERMEDIATE_CA)))
     }
 
     @Test
     fun `certificate subjects are compared regardless of case, spacing and reversed attribute order`() {
-        val result = evaluateWithSignerChain(authorizedCertificateSubjects("c=nl,  o=ministerie bzk, cn=registrar ca"))
+        val result = evaluateWithTrustedPath(authorizedCertificateSubjects("c=nl,  o=ministerie bzk, cn=registrar ca"))
 
         assertEquals(Satisfied, result)
     }
 
     @Test
-    fun `a registration signer chain without an authorized subject does not satisfy the policy`() {
-        val result = evaluateWithSignerChain(authorizedCertificateSubjects("CN=Other Registrar CA, O=Other, C=BE"))
+    fun `a registration trusted path without an authorized subject does not satisfy the policy`() {
+        val result = evaluateWithTrustedPath(authorizedCertificateSubjects("CN=Other Registrar CA, O=Other, C=BE"))
 
         assertEquals(NotSatisfied::class, result::class)
     }
@@ -164,7 +162,7 @@ class EmbeddedDisclosurePolicyTest {
     }
 
     @Test
-    fun `certificate subjects cannot be checked without the registration signer chain`() {
+    fun `certificate subjects cannot be checked without the registration trusted path`() {
         val result = evaluateDocument(
             policyJson(authorizedCertificateSubjects(ROOT_CA)),
             RELYING_PARTY,
@@ -176,7 +174,7 @@ class EmbeddedDisclosurePolicyTest {
 
     @Test
     fun `a certificate subject without attribute types makes the policy malformed`() {
-        val result = evaluateWithSignerChain(
+        val result = evaluateWithTrustedPath(
             authorizedCertificateSubjects("Autoriteit Uitgifte Registratiecertificaten, Ministerie BZK, NTRNL-12345678, NL")
         )
 
@@ -184,7 +182,7 @@ class EmbeddedDisclosurePolicyTest {
     }
 
     @Test
-    fun `the registration signer chain in the request is used`() {
+    fun `the registration trusted path in the request is used`() {
         val document = documentWithPolicy(authorizedCertificateSubjects(INTERMEDIATE_CA))
 
         val result = document.evaluateDisclosurePolicy(
@@ -192,7 +190,7 @@ class EmbeddedDisclosurePolicyTest {
                 listOf(certificate(BCStyle.ORGANIZATION_IDENTIFIER, "LEIXG-1")),
                 registration = RegistrationCertificateResult.Verified(
                     registration("LEIXG-1"),
-                    signerChain = registrationSignerChain,
+                    trustedPath = registrationTrustedPath,
                 ),
             ),
             claims = emptyList(),
@@ -273,50 +271,35 @@ class EmbeddedDisclosurePolicyTest {
     }
 
     @Test
-    fun `a certificate after the signed part of the registration signer chain is not used`() {
-        // A self-signed certificate named like the authorized CA, appended after the genuine chain.
-        val impostorKey = ecKeyPair()
-        val impostor = issuedCertificate(HEALTH_REGISTRAR_CA, impostorKey, HEALTH_REGISTRAR_CA, impostorKey)
-        val result = evaluateDocument(
-            policyJson(authorizedCertificateSubjects(HEALTH_REGISTRAR_CA)),
-            RELYING_PARTY,
-            RegistrationCertificateResult.Verified(registration("LEIXG-1"), signerChain = registrationSignerChain + impostor),
+    fun `the subject of the signer of the registration certificate satisfies the policy`() {
+        assertEquals(Satisfied, evaluateWithTrustedPath(authorizedCertificateSubjects(REGISTRAR_SIGNER)))
+    }
+
+    @Test
+    fun `the trust anchor of the registration trusted path satisfies the policy`() {
+        assertEquals(Satisfied, evaluateWithTrustedPath(authorizedCertificateSubjects(ROOT_CA)))
+    }
+
+    @Test
+    fun `with only the signer in the trusted path its issuer is compared but not the certificates above it`() {
+        val signerOnly = RegistrationCertificateResult.Verified(
+            registration("LEIXG-1"),
+            trustedPath = registrationTrustedPath.take(1),
         )
 
-        assertEquals(NotSatisfied::class, result::class)
-    }
-
-    @Test
-    fun `a certificate that carries the key of a certificate of the chain but another issuer is not used`() {
-        // A certificate with the subject and the genuine public key of the intermediate CA, but the
-        // issuer of the authorized CA, signed with another key.
-        val (signer, intermediate) = registrationSignerChain
-        val forged = issuedCertificate(INTERMEDIATE_CA, intermediate.publicKey, HEALTH_REGISTRAR_CA, ecKeyPair().private)
-
-        listOf(listOf(signer, forged), listOf(signer, intermediate, forged)).forEach { chain ->
-            val result = evaluateDocument(
-                policyJson(authorizedCertificateSubjects(HEALTH_REGISTRAR_CA)),
-                RELYING_PARTY,
-                RegistrationCertificateResult.Verified(registration("LEIXG-1"), signerChain = chain),
-            )
-
-            assertEquals(NotSatisfied::class, result::class)
-        }
-    }
-
-    @Test
-    fun `the subject of the signer of the registration certificate satisfies the policy`() {
-        assertEquals(Satisfied, evaluateWithSignerChain(authorizedCertificateSubjects(REGISTRAR_SIGNER)))
-    }
-
-    @Test
-    fun `a certificate subject beyond the issuer of the signer is not compared`() {
-        assertEquals(NotSatisfied::class, evaluateWithSignerChain(authorizedCertificateSubjects(ROOT_CA))::class)
+        assertEquals(
+            Satisfied,
+            evaluateDocument(policyJson(authorizedCertificateSubjects(INTERMEDIATE_CA)), RELYING_PARTY, signerOnly),
+        )
+        assertEquals(
+            NotSatisfied::class,
+            evaluateDocument(policyJson(authorizedCertificateSubjects(ROOT_CA)), RELYING_PARTY, signerOnly)::class,
+        )
     }
 
     @Test
     fun `the registration certificate of a relying party that is not authenticated is not used`() {
-        val registration = RegistrationCertificateResult.Verified(registration("LEIXG-1"), signerChain = registrationSignerChain)
+        val registration = RegistrationCertificateResult.Verified(registration("LEIXG-1"), trustedPath = registrationTrustedPath)
 
         listOf(authorizedRelyingParties("LEIXG-1, Service 1"), authorizedCertificateSubjects(ROOT_CA)).forEach { policy ->
             val result = evaluateDisclosurePolicy(
@@ -767,7 +750,6 @@ private fun evaluateDocument(
     ).documentResult
 
 private const val ROOT_CA = "CN=Registrar Root CA, O=Ministerie BZK, C=NL"
-private const val HEALTH_REGISTRAR_CA = "CN=Health Registrar CA, O=Ministry of Health, C=NL"
 private const val INTERMEDIATE_CA = "CN=Registrar CA, O=Ministerie BZK, C=NL"
 private const val REGISTRAR_SIGNER = "CN=Registrar Signer, O=Ministerie BZK, C=NL"
 
@@ -780,24 +762,25 @@ private fun authorizedCertificateSubjects(vararg subjectDns: String): String =
     """
 
 /**
- * The chain that signed a registration certificate, signer first: a signer certificate issued by an
- * intermediate CA, issued by a root CA that the chain does not include.
+ * The validated certification path of the signer of a registration certificate, signer first: a
+ * signer certificate issued by an intermediate CA, issued by the root CA that anchors the path.
  */
-private val registrationSignerChain: List<X509Certificate> by lazy {
+private val registrationTrustedPath: List<X509Certificate> by lazy {
     val root = ecKeyPair()
     val intermediate = ecKeyPair()
     val signer = ecKeyPair()
     listOf(
         issuedCertificate(REGISTRAR_SIGNER, signer, INTERMEDIATE_CA, intermediate),
         issuedCertificate(INTERMEDIATE_CA, intermediate, ROOT_CA, root),
+        issuedCertificate(ROOT_CA, root, ROOT_CA, root),
     )
 }
 
-private fun evaluateWithSignerChain(policy: String): DisclosurePolicyResult =
+private fun evaluateWithTrustedPath(policy: String): DisclosurePolicyResult =
     evaluateDocument(
         policyJson(policy),
         RELYING_PARTY,
-        RegistrationCertificateResult.Verified(registration("LEIXG-1"), signerChain = registrationSignerChain),
+        RegistrationCertificateResult.Verified(registration("LEIXG-1"), trustedPath = registrationTrustedPath),
     )
 
 private fun ecKeyPair(): KeyPair =
@@ -808,13 +791,6 @@ private fun issuedCertificate(
     subjectKeyPair: KeyPair,
     issuer: String,
     issuerKeyPair: KeyPair,
-): X509Certificate = issuedCertificate(subject, subjectKeyPair.public, issuer, issuerKeyPair.private)
-
-private fun issuedCertificate(
-    subject: String,
-    subjectKey: PublicKey,
-    issuer: String,
-    signingKey: PrivateKey,
 ): X509Certificate {
     val now = Instant.now()
     val builder = JcaX509v3CertificateBuilder(
@@ -823,9 +799,9 @@ private fun issuedCertificate(
         Date.from(now.minusSeconds(3600)),
         Date.from(now.plusSeconds(86400)),
         X500Name(subject),
-        subjectKey,
+        subjectKeyPair.public,
     )
-    val signer = JcaContentSignerBuilder("SHA256withECDSA").build(signingKey)
+    val signer = JcaContentSignerBuilder("SHA256withECDSA").build(issuerKeyPair.private)
     return JcaX509CertificateConverter().getCertificate(builder.build(signer))
 }
 
