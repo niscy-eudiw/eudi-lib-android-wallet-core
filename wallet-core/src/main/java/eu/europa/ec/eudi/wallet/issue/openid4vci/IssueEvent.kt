@@ -26,6 +26,7 @@ import org.multipaz.securearea.CreateKeySettings
 import org.multipaz.securearea.KeyUnlockData
 import org.multipaz.securearea.SecureArea
 import java.security.cert.TrustAnchor
+import kotlin.time.Duration
 
 /**
  * Events related to document issuance.
@@ -152,9 +153,12 @@ sealed interface IssueEvent : OpenId4VciResult {
      * @property documentId the id of the deferred document
      * @property name the name of the document
      * @property docType the document type
+     * @property interval the minimum amount of time before sending a new deferred issuance request
      */
-    data class DocumentDeferred(val document: DeferredDocument) :
-        IssueEvent,
+    data class DocumentDeferred(
+        val document: DeferredDocument,
+        val interval: Duration? = null,
+    ) : IssueEvent,
         DocumentDetails by DocumentDetails(document)
 
     companion object {

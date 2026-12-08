@@ -177,7 +177,7 @@ internal class ProcessResponse(
                 ).getOrThrow()
             }.onSuccess { document ->
                 deferredDocumentIds.add(document.id)
-                listener(IssueEvent.DocumentDeferred(document))
+                listener(IssueEvent.DocumentDeferred(document, outcome.interval))
             }.onFailure { error ->
                 documentManager.deleteDocumentById(unsignedDocument.id)
                 listener(IssueEvent.DocumentFailed(unsignedDocument, error))

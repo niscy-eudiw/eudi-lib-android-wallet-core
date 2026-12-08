@@ -69,7 +69,7 @@ sealed interface DeferredIssueResult : OpenId4VciResult {
      * @property documentId the id of the deferred document
      * @property name the name of the document
      * @property docType the document type
-     * @property interval how long the issuer asked the wallet to wait before querying again, if known
+     * @property interval the minimum amount of time before sending a new deferred issuance request
      */
     data class DocumentNotReady(
         override val document: DeferredDocument,

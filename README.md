@@ -1902,7 +1902,8 @@ passing the transaction code as in the `txCode` parameter.
 
 #### Deferred Issuance
 
-When the document issuance is deferred, the `IssueEvent.DocumentDeferred` event is triggered. The
+When the document issuance is deferred, the `IssueEvent.DocumentDeferred` event is triggered. Its
+`interval` is the minimum amount of time before sending a new deferred issuance request. The
 deferred document can be issued later by calling the `OpenId4VciManager.issueDeferredDocument`
 method.
 
@@ -1923,8 +1924,8 @@ openId4VciManager.issueDeferredDocument(deferredDocument) { result ->
             val cause = result.cause
         }
         is DeferredIssueResult.DocumentNotReady -> {
-            // The document is not issued yet; result.interval, when the issuer gave one,
-            // is how long it asked the wallet to wait before querying again
+            // The document is not issued yet; result.interval is the minimum amount of
+            // time before sending a new deferred issuance request
         }
         is DeferredIssueResult.DocumentExpired -> {
             // The document is expired and cannot be issued
